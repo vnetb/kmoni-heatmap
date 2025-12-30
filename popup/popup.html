@@ -10,6 +10,15 @@
     <div class="container">
         <h1>強震モニタ・ヒートマップ</h1>
         <div class="control-group">
+            <label>描画モード:</label>
+            <div class="radio-group" style="margin-top: 5px;">
+                <label><input type="radio" name="renderMode" value="absolute" checked> 震度（絶対値）</label>
+                <label><input type="radio" name="renderMode" value="delta"> 変化量（動き検出）</label>
+            </div>
+            <small style="font-size: 10px; color: #999;">変化量モードは、直近5秒間の揺れの変動を強調します</small>
+        </div>
+
+        <div class="control-group">
             <label for="opacity">不透明度</label>
             <input type="range" id="opacity" min="0" max="1" step="0.1" value="0.7">
             <span id="opacity-val">0.7</span>
@@ -43,6 +52,30 @@
                 <input type="range" id="alphaMultiplier" min="1.0" max="5.0" step="0.1" value="2.2">
             </div>
         </details>
+
+        <div class="divider"></div>
+
+        <div class="control-group">
+            <label>リプレイ・操作:</label>
+            <div class="replay-controls">
+                <input type="datetime-local" id="seek-time" step="1">
+                <button id="seek-btn" class="action-button">ジャンプ</button>
+                <button id="live-btn" class="action-button" style="background: #218838;">最新</button>
+            </div>
+            <div class="speed-controls" style="margin-top: 10px;">
+                <label>再生速度:</label>
+                <button class="speed-btn active" data-speed="1">x1</button>
+                <button class="speed-btn" data-speed="5">x5</button>
+                <button class="speed-btn" data-speed="10">x10</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>最近の地震 (JMA):</label>
+            <div id="quake-list" class="scroll-list">
+                <div class="loading">読込中...</div>
+            </div>
+        </div>
 
         <button id="reset-btn" class="reset-button">初期設定に戻す</button>
         <div id="status">

@@ -168,8 +168,10 @@ class HeatmapRenderer {
             const offset = (imgRect.left - pRect.left) + imgRect.width + 20;
             this.canvas.style.left = offset + 'px';
             parent.style.overflow = 'visible';
+            targetImg.style.opacity = '1.0'; // 横並び時は元画像を表示
         } else {
             this.canvas.style.left = (imgRect.left - pRect.left) + 'px';
+            targetImg.style.opacity = '0'; // 重ね合わせ時は元画像を隠す(チラつき防止)
         }
 
         if (!this.canvas.parentElement) parent.appendChild(this.canvas);
@@ -249,6 +251,44 @@ class KMoniHeatmapApp {
         this.resources = new ResourceLoader();
         this.renderer = null;
         this.isProcessing = false;
+        this.playbackSpeed = 1;
+        this.virtualTime = 0;
+        this.isReplaying = false;
+        this.replayTimer = null;
+    }
+
+    listenMessages() {
+        chrome.runtime.onMessage.addListener((msg) => {
+            if (msg.type === 'SEEK') {
+                this.seekTo(msg.value);
+            } else if (msg.type === 'SPEED') {
+                this.playbackSpeed = msg.value;
+            } else if (msg.type === 'RESET_LIVE') {
+                this.isReplaying = false;
+                clearTimeout(this.replayTimer);
+                document.dispatchEvent(new CustomEvent('KMoniStartSiteTimer'));
+            }
+        });
+    }
+
+    formatEid(timeMs) {
+        const d = new Date(timeMs);
+        const f = (n) => String(n).padStart(2, '0');
+        return d.getFullYear() + f(d.getMonth() + 1) + f(d.getDate()) + f(d.getHours()) + f(d.getMinutes()) + f(d.getSeconds());
+    }
+
+    seekTo(eid) {
+        document.dispatchEvent(new CustomEvent('KMoniStopSiteTimer'));
+        clearTimeout(this.replayTimer);
+        this.isReplaying = true;
+        this.virtualTime = new Date(
+            eid.substring(0, 4), eid.substring(4, 6) - 1, eid.substring(6, 8),
+            eid.substring(8, 10), eid.substring(10, 12), eid.substring(12, 14)
+        ).getTime();
+
+        const target = document.querySelector('img[src*="RealTimeImg"]');
+        if (!target) return;
+        target.src = target.src.replace(/\d{8}\/\d{14}/, `${eid.substring(0, 8)}/${eid}`);
     }
 
     async start() {
@@ -271,6 +311,7 @@ class KMoniHeatmapApp {
         };
         this.settings.listen();
 
+        this.listenMessages();
         this.initInjectScript();
         this.observeImages();
     }
@@ -318,8 +359,38 @@ class KMoniHeatmapApp {
 
         try {
             this.renderer.syncSize(img);
+
+            let ts = Date.now();
+            const timeMatch = img.src.match(/(\d{14})\./);
+            if (timeMatch) {
+                const s = timeMatch[1];
+                ts = new Date(s.substring(0, 4), s.substring(4, 6) - 1, s.substring(6, 8), s.substring(8, 10), s.substring(10, 12), s.substring(12, 14)).getTime();
+            }
+
+            if (this.isReplaying) {
+                // サイト側タイマーによる割り込みを排除 (5秒以上の乖離は無視)
+                if (Math.abs(ts - this.virtualTime) > 5000) {
+                    this.seekTo(this.formatEid(this.virtualTime));
+                    return;
+                }
+                this.virtualTime = ts;
+            }
+
             const points = this.extractPoints(img);
             this.renderer.render(points, img, this.resources);
+
+            if (this.isReplaying) {
+                const nextT = this.virtualTime + 1000;
+                // 現在時刻の20秒前で停止
+                if (nextT > Date.now() - 20000) {
+                    this.isReplaying = false;
+                    document.dispatchEvent(new CustomEvent('KMoniStartSiteTimer'));
+                    return;
+                }
+                this.replayTimer = setTimeout(() => {
+                    if (this.isReplaying) this.seekTo(this.formatEid(nextT));
+                }, 1000 / this.playbackSpeed);
+            }
         } finally {
             this.isProcessing = false;
         }
