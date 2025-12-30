@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "強震モニタ・ヒートマップ・エクスパンダー",
+  "version": "1.0",
+  "description": "強震モニタの観測データをヒートマップ化して表示します。",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://www.kmoni.bosai.go.jp/*"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://www.kmoni.bosai.go.jp/*"
+      ],
+      "js": [
+        "scripts/content.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "scripts/inject.js"
+      ],
+      "matches": [
+        "http://www.kmoni.bosai.go.jp/*"
+      ]
+    }
+  ]
+}

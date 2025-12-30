@@ -1,0 +1,368 @@
+/**
+ * K-MONI Heatmap Extension
+ * Modular Refactored Version
+ */
+
+// --- 1. Settings & Config ---
+const CONFIG = {
+    defaults: {
+        opacity: 0.5,
+        radius: 15,
+        displayMode: 'overlay',
+        intensityPower: 2.2,
+        weightMultiplier: 0.5,
+        alphaMultiplier: 2.2
+    },
+    urls: {
+        baseMap: 'http://www.kmoni.bosai.go.jp/data/map_img/CommonImg/base_map_w.gif',
+        colorMap: 'http://www.kmoni.bosai.go.jp/data/map_img/ScaleImg/nied_jma_s_w_scale.gif'
+    }
+};
+
+class SettingsManager {
+    constructor() {
+        this.current = { ...CONFIG.defaults };
+        this.onChanged = null;
+    }
+
+    async load() {
+        return new Promise(resolve => {
+            const keys = Object.keys(CONFIG.defaults);
+            chrome.storage.local.get(keys, (res) => {
+                keys.forEach(k => {
+                    if (res[k] !== undefined) this.current[k] = res[k];
+                });
+                resolve(this.current);
+            });
+        });
+    }
+
+    listen() {
+        chrome.storage.onChanged.addListener((changes) => {
+            let updated = false;
+            let modeChanged = false;
+            Object.keys(changes).forEach(k => {
+                if (CONFIG.defaults[k] !== undefined) {
+                    this.current[k] = changes[k].newValue;
+                    updated = true;
+                    if (k === 'displayMode') modeChanged = true;
+                }
+            });
+            if (updated && this.onChanged) this.onChanged(this.current, modeChanged);
+        });
+    }
+}
+
+// --- 2. Resources (Maps & Scales) ---
+class ResourceLoader {
+    constructor() {
+        this.baseMap = null;
+        this.colorScale = [];
+        this.gradientData = null;
+    }
+
+    async init() {
+        await Promise.all([this.loadBaseMap(), this.loadColorScale()]);
+        this.initGradient();
+    }
+
+    async loadBaseMap() {
+        const img = new Image();
+        img.crossOrigin = "Anonymous";
+        img.src = CONFIG.urls.baseMap;
+        try {
+            await img.decode();
+            this.baseMap = img;
+            console.log('K-MONI: Base map loaded.');
+        } catch (e) { console.error('K-MONI: Base map load failed', e); }
+    }
+
+    async loadColorScale() {
+        const img = new Image();
+        img.crossOrigin = "Anonymous";
+        img.src = CONFIG.urls.colorMap;
+        try {
+            await img.decode();
+            const canvas = new OffscreenCanvas(img.width, img.height);
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(img, 0, 0);
+            const data = ctx.getImageData(0, 0, img.width, img.height).data;
+            const colors = new Set();
+            for (let i = 0; i < data.length; i += 4) {
+                colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+            }
+            this.colorScale = Array.from(colors);
+            console.log('K-MONI: Color scale loaded.', this.colorScale.length, 'colors');
+        } catch (e) { console.error('K-MONI: Color scale load failed', e); }
+    }
+
+    initGradient() {
+        const canvas = new OffscreenCanvas(256, 1);
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 256, 0);
+        grad.addColorStop(0.1, 'rgba(0,0,255,0)');
+        grad.addColorStop(0.3, 'blue');
+        grad.addColorStop(0.5, 'cyan');
+        grad.addColorStop(0.7, 'lime');
+        grad.addColorStop(0.85, 'yellow');
+        grad.addColorStop(1.0, 'red');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 1);
+        this.gradientData = ctx.getImageData(0, 0, 256, 1).data;
+    }
+
+    getIntensity(r, g, b) {
+        if (this.colorScale.length === 0) return 0.5;
+        let minDist = Infinity;
+        let closestIdx = 0;
+        for (let i = 0; i < this.colorScale.length; i++) {
+            const [cr, cg, cb] = this.colorScale[i].split(',').map(Number);
+            const d = Math.pow(r - cr, 2) + Math.pow(g - cg, 2) + Math.pow(b - cb, 2);
+            if (d < minDist) { minDist = d; closestIdx = i; }
+        }
+        // スケール画像: 上が強(0)、下が弱(末尾)
+        // 1.0 (強) ~ 0.0 (弱)
+        return 1.0 - (closestIdx / (this.colorScale.length - 1));
+    }
+}
+
+// --- 3. Rendering Engine ---
+class HeatmapRenderer {
+    constructor(settings) {
+        this.settings = settings;
+        this.canvas = document.createElement('canvas');
+        this.canvas.id = 'kmoni-heatmap-overlay';
+        this.canvas.style.cssText = 'pointer-events:none; z-index:10000; opacity:1.0; position:absolute; display:none;';
+
+        this.layerBuffers = {
+            density: document.createElement('canvas'),
+            coloring: document.createElement('canvas'),
+            final: document.createElement('canvas')
+        };
+        this.animationFrameId = null;
+    }
+
+    updateSettings(newSettings) {
+        this.settings = newSettings;
+    }
+
+    syncSize(targetImg) {
+        const nw = targetImg.naturalWidth;
+        const nh = targetImg.naturalHeight;
+        if (this.canvas.width !== nw || this.canvas.height !== nh) {
+            this.canvas.width = nw;
+            this.canvas.height = nh;
+            Object.values(this.layerBuffers).forEach(b => { b.width = nw; b.height = nh; });
+        }
+
+        const imgRect = targetImg.getBoundingClientRect();
+        const parent = targetImg.offsetParent || targetImg.parentElement;
+        const pRect = parent.getBoundingClientRect();
+
+        this.canvas.style.width = imgRect.width + 'px';
+        this.canvas.style.height = imgRect.height + 'px';
+        this.canvas.style.top = (imgRect.top - pRect.top) + 'px';
+        this.canvas.style.display = 'block';
+
+        if (this.settings.displayMode === 'side') {
+            const offset = (imgRect.left - pRect.left) + imgRect.width + 20;
+            this.canvas.style.left = offset + 'px';
+            parent.style.overflow = 'visible';
+        } else {
+            this.canvas.style.left = (imgRect.left - pRect.left) + 'px';
+        }
+
+        if (!this.canvas.parentElement) parent.appendChild(this.canvas);
+    }
+
+    render(points, sourceImg, resources) {
+        const { width, height } = this.canvas;
+
+        // A. Density Calculation (Grayscale buffer)
+        const dCtx = this.layerBuffers.density.getContext('2d', { willReadFrequently: true });
+        dCtx.clearRect(0, 0, width, height);
+
+        points.forEach(p => {
+            const rad = this.settings.radius;
+            const grad = dCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+            // 重み付け: 震度強度が低い（青）ほど、密度への寄与を抑える
+            // 累乗(intensityPower)と係数(weightMultiplier)を詳細設定から取得
+            const weight = (Math.pow(p.intensity, this.settings.intensityPower) * this.settings.weightMultiplier) + 0.02;
+            grad.addColorStop(0, `rgba(0, 0, 0, ${weight})`);
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            dCtx.fillStyle = grad;
+            dCtx.beginPath();
+            dCtx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+            dCtx.fill();
+        });
+
+        // B. Coloring
+        const dImg = dCtx.getImageData(0, 0, width, height);
+        const dPixels = dImg.data;
+        const gData = resources.gradientData;
+
+        for (let i = 0; i < dPixels.length; i += 4) {
+            const alpha = dPixels[i + 3];
+            if (alpha > 0) {
+                const cIdx = Math.min(255, alpha) * 4;
+                dPixels[i] = gData[cIdx];
+                dPixels[i + 1] = gData[cIdx + 1];
+                dPixels[i + 2] = gData[cIdx + 2];
+                // アルファ強調（色の鮮やかさ）を詳細設定から取得
+                dPixels[i + 3] = alpha * this.settings.alphaMultiplier;
+            }
+        }
+        this.layerBuffers.coloring.getContext('2d', { willReadFrequently: true }).putImageData(dImg, 0, 0);
+
+        // C. Final Composition
+        const fCtx = this.layerBuffers.final.getContext('2d', { willReadFrequently: true });
+        fCtx.clearRect(0, 0, width, height);
+
+        if (this.settings.displayMode === 'side') {
+            fCtx.globalAlpha = 1.0;
+            if (resources.baseMap) fCtx.drawImage(resources.baseMap, 0, 0, width, height);
+            fCtx.drawImage(sourceImg, 0, 0);
+            fCtx.globalAlpha = this.settings.opacity;
+            fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
+        } else {
+            fCtx.globalAlpha = this.settings.opacity;
+            fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
+        }
+        fCtx.globalAlpha = 1.0;
+
+        // D. Commit to Screen
+        if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+        this.animationFrameId = requestAnimationFrame(() => {
+            const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+            ctx.globalCompositeOperation = 'copy'; // 完全置換（チラつき・蓄積防止）
+            ctx.drawImage(this.layerBuffers.final, 0, 0);
+            ctx.globalCompositeOperation = 'source-over';
+            this.animationFrameId = null;
+        });
+    }
+}
+
+// --- 4. Core Controller ---
+class KMoniHeatmapApp {
+    constructor() {
+        this.settings = new SettingsManager();
+        this.resources = new ResourceLoader();
+        this.renderer = null;
+        this.isProcessing = false;
+    }
+
+    async start() {
+        console.log('K-MONI: App initializing...');
+        const s = await this.settings.load();
+        this.renderer = new HeatmapRenderer(s);
+        await this.resources.init();
+
+        this.settings.onChanged = (newSettings, modeChanged) => {
+            this.renderer.updateSettings(newSettings);
+            const target = document.querySelector('img[src*="RealTimeImg"]');
+            if (target) {
+                if (modeChanged) {
+                    if (this.renderer.canvas.parentElement) this.renderer.canvas.parentElement.removeChild(this.renderer.canvas);
+                    this.renderer.syncSize(target);
+                }
+                // 設定変更を即座に反映させるため再処理を実行
+                this.handleImageUpdate(target);
+            }
+        };
+        this.settings.listen();
+
+        this.initInjectScript();
+        this.observeImages();
+    }
+
+    initInjectScript() {
+        const s = document.createElement('script');
+        s.src = chrome.runtime.getURL('scripts/inject.js');
+        (document.head || document.documentElement).appendChild(s);
+    }
+
+    observeImages() {
+        const observer = new MutationObserver((muts) => {
+            muts.forEach(m => {
+                if (m.type === 'attributes' && m.attributeName === 'src' && m.target.src.includes('RealTimeImg')) {
+                    this.handleImageUpdate(m.target);
+                }
+            });
+        });
+
+        const check = () => {
+            const target = document.querySelector('img[src*="RealTimeImg"]');
+            if (target) {
+                observer.observe(target, { attributes: true });
+                this.handleImageUpdate(target);
+                window.addEventListener('resize', () => this.renderer.syncSize(target));
+                return true;
+            }
+            return false;
+        };
+
+        if (!check()) {
+            const bodyObs = new MutationObserver(() => { if (check()) bodyObs.disconnect(); });
+            bodyObs.observe(document.body, { childList: true, subtree: true });
+        }
+    }
+
+    async handleImageUpdate(img) {
+        if (!img.complete || img.naturalWidth === 0) {
+            img.onload = () => this.handleImageUpdate(img);
+            return;
+        }
+
+        if (this.isProcessing) return;
+        this.isProcessing = true;
+
+        try {
+            this.renderer.syncSize(img);
+            const points = this.extractPoints(img);
+            this.renderer.render(points, img, this.resources);
+        } finally {
+            this.isProcessing = false;
+        }
+    }
+
+    extractPoints(img) {
+        const w = img.naturalWidth;
+        const h = img.naturalHeight;
+        const canvas = new OffscreenCanvas(w, h);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const points = [];
+
+        for (let i = 0; i < data.length; i += 4) {
+            const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+            if (a === 0) continue;
+
+            const x = (i / 4) % w, y = Math.floor((i / 4) / w);
+            if (x > w * 0.95 || (x > w * 0.5 && y > h * 0.82)) continue; // Filter Scale & Logo
+
+            if (this.isObservationPoint(r, g, b)) {
+                const intensity = this.resources.getIntensity(r, g, b);
+                points.push({ x: x + 0.5, y: y + 0.5, intensity });
+            }
+        }
+        return points;
+    }
+
+    isObservationPoint(r, g, b) {
+        const max = Math.max(r, g, b), min = Math.min(r, g, b), diff = max - min;
+        if (diff < 15) return false;
+        if (max > 245 && min > 245) return false;
+        if (max < 30) return false;
+        if (b > r + 30 && b > g + 30 && b > 140) return false; // Blue Sea filter
+        return true;
+    }
+}
+
+// Launch
+const app = new KMoniHeatmapApp();
+app.start();
+
+window.addEventListener('kmoni_eew_data', (e) => {
+    // console.log('K-MONI EEW Data:', e.detail);
+});
