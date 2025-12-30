@@ -9,6 +9,7 @@ const CONFIG = {
         opacity: 0.5,
         radius: 15,
         displayMode: 'overlay',
+        renderMode: 'absolute',
         intensityPower: 2.2,
         weightMultiplier: 0.5,
         alphaMultiplier: 2.2
@@ -227,6 +228,10 @@ class HeatmapRenderer {
             fCtx.globalAlpha = this.settings.opacity;
             fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
         } else {
+            // 重ね合わせモードでも元画像（観測点）を描画する
+            // これにより、元画像を透明(opacity:0)にしても点は見え、かつリプレイ時のチラつきが消える
+            fCtx.globalAlpha = 1.0;
+            fCtx.drawImage(sourceImg, 0, 0);
             fCtx.globalAlpha = this.settings.opacity;
             fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
         }
@@ -243,12 +248,48 @@ class HeatmapRenderer {
         });
     }
 }
+// --- 4. History Manager (For Delta Mode) ---
+class HistoryManager {
+    constructor(maxFrames = 5) {
+        this.maxFrames = maxFrames;
+        this.buffer = [];
+    }
 
-// --- 4. Core Controller ---
+    addFrame(points, timestamp) {
+        const pointsMap = new Map();
+        points.forEach(p => pointsMap.set(`${Math.round(p.x)},${Math.round(p.y)}`, p.intensity));
+
+        if (this.buffer.length > 0) {
+            const lastTs = this.buffer[this.buffer.length - 1].timestamp;
+            if (Math.abs(timestamp - lastTs) > 5000 || timestamp <= lastTs) {
+                this.buffer = [];
+            }
+        }
+
+        this.buffer.push({ timestamp, pointsMap });
+        if (this.buffer.length > this.maxFrames) this.buffer.shift();
+    }
+
+    getVariation(p) {
+        if (this.buffer.length < 2) return 0;
+        const key = `${Math.round(p.x)},${Math.round(p.y)}`;
+        const values = [];
+        this.buffer.forEach(item => { if (item.pointsMap.has(key)) values.push(item.pointsMap.get(key)); });
+        if (values.length < 2) return 0;
+
+        const avg = values.reduce((a, b) => a + b, 0) / values.length;
+        const variance = values.reduce((a, b) => a + Math.pow(b - avg, 2), 0) / values.length;
+        // 5秒間の標準偏差をベースに変化を可視化（本来のV2.0仕様）
+        return Math.min(1.0, Math.sqrt(variance) * 5.0);
+    }
+}
+
+// --- 5. Core Controller ---
 class KMoniHeatmapApp {
     constructor() {
         this.settings = new SettingsManager();
         this.resources = new ResourceLoader();
+        this.history = new HistoryManager(5);
         this.renderer = null;
         this.isProcessing = false;
         this.playbackSpeed = 1;
@@ -376,8 +417,17 @@ class KMoniHeatmapApp {
                 this.virtualTime = ts;
             }
 
-            const points = this.extractPoints(img);
-            this.renderer.render(points, img, this.resources);
+            const rawPoints = this.extractPoints(img);
+            this.history.addFrame(rawPoints, ts);
+
+            const finalPoints = rawPoints.map(p => {
+                if (this.settings.current.renderMode === 'delta') {
+                    return { ...p, intensity: this.history.getVariation(p) };
+                }
+                return p;
+            });
+
+            this.renderer.render(finalPoints, img, this.resources);
 
             if (this.isReplaying) {
                 const nextT = this.virtualTime + 1000;

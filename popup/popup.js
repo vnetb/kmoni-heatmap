@@ -178,7 +178,11 @@ async function init() {
         });
         // 速度表示もx1に戻す
         document.querySelectorAll('.speed-btn').forEach(b => b.classList.remove('active'));
-        document.getElementById('speed1').classList.add('active');
+        const s1 = document.querySelector('.speed-btn[data-speed="1"]');
+        if (s1) s1.classList.add('active');
+
+        // リストもついでに更新
+        fetchQuakeList();
     };
 
     // 再生速度切り替え
@@ -193,6 +197,8 @@ async function init() {
     });
 
     fetchQuakeList();
+    // 60秒ごとに地震リストを自動更新
+    setInterval(fetchQuakeList, 60000);
 }
 
 document.addEventListener('DOMContentLoaded', init);
