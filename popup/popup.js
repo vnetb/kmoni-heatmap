@@ -101,6 +101,22 @@ function seekTo(eid) {
     });
 }
 
+// リプレイ状態をUIに反映
+function updateReplayButtonUI(isReplaying) {
+    const pauseBtn = document.getElementById('pause-btn');
+    if (pauseBtn) {
+        pauseBtn.textContent = isReplaying ? '⏸' : '▶';
+        pauseBtn.style.background = isReplaying ? '#dc3545' : '#28a745'; // 赤(停止中) / 緑(再生待ち)
+    }
+}
+
+// 状態変更通知を受信
+chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === 'REPLAY_STATE') {
+        updateReplayButtonUI(msg.isReplaying);
+    }
+});
+
 // 再生速度の命令を送信
 function setSpeed(speed) {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -147,19 +163,14 @@ async function init() {
 
     document.getElementById('reset-btn').addEventListener('click', resetToDefaults);
 
-    // 日時指定ジャンプ
-    document.getElementById('seek-btn').onclick = () => {
+    // 日時指定ジャンプ（常に最初から）
+    const seekBtn = document.getElementById('seek-btn');
+    seekBtn.onclick = () => {
         const val = document.getElementById('seek-time').value;
-        console.log('K-MONI: Input Time Value:', val);
         if (val) {
-            // 全ての数値以外（-, T, :, など）を削除
             let eid = val.replace(/\D/g, '');
-            // 秒が含まれない (YYYYMMDDHHmm) 場合は 00 を追加
-            if (eid.length === 12) {
-                eid += '00';
-            }
+            if (eid.length === 12) eid += '00';
             if (eid.length >= 14) {
-                console.log('K-MONI: Seeking to (manual):', eid.substring(0, 14));
                 seekTo(eid.substring(0, 14));
             } else {
                 alert('日時の形式が正しくありません');
@@ -167,6 +178,14 @@ async function init() {
         } else {
             alert('ジャンプしたい日時を選択してください');
         }
+    };
+
+    // 一時停止・再開
+    const pauseBtn = document.getElementById('pause-btn');
+    pauseBtn.onclick = () => {
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+            if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { type: 'TOGGLE_PAUSE' });
+        });
     };
 
     // 最新時刻に戻る
@@ -199,6 +218,11 @@ async function init() {
     fetchQuakeList();
     // 60秒ごとに地震リストを自動更新
     setInterval(fetchQuakeList, 60000);
+
+    // 現在のリプレイ状態を確認
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { type: 'GET_STATE' });
+    });
 }
 
 document.addEventListener('DOMContentLoaded', init);

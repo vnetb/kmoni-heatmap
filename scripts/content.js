@@ -307,9 +307,28 @@ class KMoniHeatmapApp {
             } else if (msg.type === 'RESET_LIVE') {
                 this.isReplaying = false;
                 clearTimeout(this.replayTimer);
-                document.dispatchEvent(new CustomEvent('KMoniStartSiteTimer'));
+                // サイト側のタイマーは再始動させず、その場で停止させる
+                this.notifyState();
+            } else if (msg.type === 'TOGGLE_PAUSE') {
+                if (this.isReplaying) {
+                    this.isReplaying = false;
+                    clearTimeout(this.replayTimer);
+                } else if (this.virtualTime > 0) {
+                    this.isReplaying = true;
+                    this.scheduleNextReplayStep();
+                }
+                this.notifyState();
+            } else if (msg.type === 'GET_STATE') {
+                this.notifyState();
             }
         });
+    }
+
+    notifyState() {
+        chrome.runtime.sendMessage({
+            type: 'REPLAY_STATE',
+            isReplaying: this.isReplaying
+        }).catch(() => { /* Popup closed */ });
     }
 
     formatEid(timeMs) {
@@ -330,6 +349,7 @@ class KMoniHeatmapApp {
         const target = document.querySelector('img[src*="RealTimeImg"]');
         if (!target) return;
         target.src = target.src.replace(/\d{8}\/\d{14}/, `${eid.substring(0, 8)}/${eid}`);
+        this.notifyState();
     }
 
     async start() {
@@ -430,16 +450,7 @@ class KMoniHeatmapApp {
             this.renderer.render(finalPoints, img, this.resources);
 
             if (this.isReplaying) {
-                const nextT = this.virtualTime + 1000;
-                // 現在時刻の20秒前で停止
-                if (nextT > Date.now() - 20000) {
-                    this.isReplaying = false;
-                    document.dispatchEvent(new CustomEvent('KMoniStartSiteTimer'));
-                    return;
-                }
-                this.replayTimer = setTimeout(() => {
-                    if (this.isReplaying) this.seekTo(this.formatEid(nextT));
-                }, 1000 / this.playbackSpeed);
+                this.scheduleNextReplayStep();
             }
         } finally {
             this.isProcessing = false;
@@ -476,6 +487,19 @@ class KMoniHeatmapApp {
         if (max < 30) return false;
         if (b > r + 30 && b > g + 30 && b > 140) return false; // Blue Sea filter
         return true;
+    }
+
+    scheduleNextReplayStep() {
+        clearTimeout(this.replayTimer);
+        const nextT = this.virtualTime + 1000;
+        if (nextT > Date.now() - 20000) {
+            this.isReplaying = false;
+            this.notifyState();
+            return;
+        }
+        this.replayTimer = setTimeout(() => {
+            if (this.isReplaying) this.seekTo(this.formatEid(nextT));
+        }, 1000 / this.playbackSpeed);
     }
 }
 
