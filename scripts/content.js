@@ -339,7 +339,6 @@ class KMoniHeatmapApp {
             if (a === 0) continue;
 
             const x = (i / 4) % w, y = Math.floor((i / 4) / w);
-            if (x > w * 0.95 || (x > w * 0.5 && y > h * 0.82)) continue; // Filter Scale & Logo
 
             if (this.isObservationPoint(r, g, b)) {
                 const intensity = this.resources.getIntensity(r, g, b);
