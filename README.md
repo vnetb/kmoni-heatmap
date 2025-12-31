@@ -65,3 +65,7 @@ P波・S波の到達や、揺れがどのように伝播しているかを視覚
 
 ---
 Produced by Antigravity & User
+
+---
+
+ref: https://x.com/vnet_test/status/2005866834671677510
