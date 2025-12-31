@@ -206,8 +206,8 @@ class HeatmapRenderer {
             fCtx = this.layerBuffers.final.getContext('2d', { willReadFrequently: true });
             fCtx.clearRect(0, 0, width, height);
             
-            // 背景地図を描画（位置関係把握のため常に描画）
-            if (resources.baseMap) {
+            // 背景地図を描画（横並びモードの時のみ。重ね合わせ時は下の地図が見えるので不要）
+            if (resources.baseMap && this.settings.displayMode === 'side') {
                 fCtx.globalAlpha = 1.0;
                 fCtx.drawImage(resources.baseMap, 0, 0, width, height);
             }
