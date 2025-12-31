@@ -217,6 +217,12 @@ class HeatmapRenderer {
                 const size = 2; 
                 fCtx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
             });
+
+            // 左上の時刻表示エリア (0,0)-(225,40) を元画像からコピーして表示
+            // これにより、2値化モードで他が消えても時刻だけは見えるようになる
+            fCtx.globalAlpha = 1.0;
+            fCtx.drawImage(sourceImg, 0, 0, 225, 40, 0, 0, 225, 40);
+
             fCtx.globalAlpha = 1.0;
 
         } else {
@@ -500,6 +506,9 @@ class KMoniHeatmapApp {
             }
 
             this.renderer.render(renderPoints, img, this.resources);
+            
+            // EEW予測円などのレイヤー順序を調整 (Canvasより上に来るようにする)
+            this.ensureEEWLayerVisibility();
 
             if (this.isReplaying) {
                 this.scheduleNextReplayStep();
@@ -507,6 +516,25 @@ class KMoniHeatmapApp {
         } finally {
             this.isProcessing = false;
         }
+    }
+
+    ensureEEWLayerVisibility() {
+        // PSWaveImg (EEW予測円) や EstShindoImg (推定震度) を含む画像を探す
+        const overlays = document.querySelectorAll('img[src*="PSWaveImg"], img[src*="EstShindoImg"]');
+        overlays.forEach(img => {
+            // 現在のz-indexを確認し、低ければ上げる
+            const style = window.getComputedStyle(img);
+            if (style.zIndex !== 'auto' && parseInt(style.zIndex) <= 10000) {
+                img.style.zIndex = '10001';
+                // 必要ならpositionも確認（z-index効かせるため）
+                if (style.position === 'static') {
+                    img.style.position = 'absolute'; 
+                }
+            } else if (style.zIndex === 'auto') {
+                img.style.zIndex = '10001';
+                if (style.position === 'static') img.style.position = 'absolute';
+            }
+        });
     }
 
     extractPoints(img) {
@@ -523,6 +551,9 @@ class KMoniHeatmapApp {
             if (a === 0) continue;
 
             const x = (i / 4) % w, y = Math.floor((i / 4) / w);
+
+            // 左上の時刻表示エリア (0,0)-(225,40) は解析対象外としてスキップ
+            if (x < 225 && y < 40) continue;
 
             if (this.isObservationPoint(r, g, b)) {
                 const intensity = this.resources.getIntensity(r, g, b);

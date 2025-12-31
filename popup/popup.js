@@ -25,9 +25,19 @@ function updateThresholdLine(val) {
     }
 }
 
-function updateBinaryControlsVisibility(mode) {
-    const el = document.getElementById('binary-controls');
-    if (el) el.style.display = (mode === 'binary') ? 'block' : 'none';
+function updateUIForRenderMode(mode) {
+    const isBinary = (mode === 'binary');
+    
+    // 2値化設定の表示/非表示
+    const binaryControls = document.getElementById('binary-controls');
+    if (binaryControls) binaryControls.style.display = isBinary ? 'block' : 'none';
+
+    // 不透明度・半径の表示/非表示（2値化時は隠す）
+    const opacityGroup = document.getElementById('group-opacity');
+    const radiusGroup = document.getElementById('group-radius');
+    
+    if (opacityGroup) opacityGroup.style.display = isBinary ? 'none' : 'block';
+    if (radiusGroup) radiusGroup.style.display = isBinary ? 'none' : 'block';
 }
 
 // 設定を初期値に戻す
@@ -172,10 +182,10 @@ async function init() {
                         if (r.value === val) r.checked = true;
                         r.addEventListener('change', (e) => {
                             chrome.storage.local.set({ [k]: e.target.value });
-                            if (k === 'renderMode') updateBinaryControlsVisibility(e.target.value);
+                            if (k === 'renderMode') updateUIForRenderMode(e.target.value);
                         });
                     });
-                    if (k === 'renderMode') updateBinaryControlsVisibility(val);
+                    if (k === 'renderMode') updateUIForRenderMode(val);
                 }
             }
         });
