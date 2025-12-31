@@ -35,9 +35,11 @@ function updateUIForRenderMode(mode) {
     // 不透明度・半径の表示/非表示（2値化時は隠す）
     const opacityGroup = document.getElementById('group-opacity');
     const radiusGroup = document.getElementById('group-radius');
+    const advancedGroup = document.getElementById('group-advanced');
     
     if (opacityGroup) opacityGroup.style.display = isBinary ? 'none' : 'block';
     if (radiusGroup) radiusGroup.style.display = isBinary ? 'none' : 'block';
+    if (advancedGroup) advancedGroup.style.display = isBinary ? 'none' : 'block';
 }
 
 // 設定を初期値に戻す

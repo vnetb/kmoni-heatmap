@@ -109,8 +109,6 @@ class ResourceLoader {
             this.colorScale = Array.from(colors);
             if (this.colorScale.length > 0) {
                 console.log('K-MONI: Scale loaded.', this.colorScale.length, 'colors');
-                console.log('K-MONI: Top color (Intensity 1.0):', this.colorScale[0]);
-                console.log('K-MONI: Bottom color (Intensity 0.0):', this.colorScale[this.colorScale.length - 1]);
             }
         } catch (e) { console.error('K-MONI: Color scale load failed', e); }
     }
@@ -279,7 +277,7 @@ class HeatmapRenderer {
             fCtx.globalAlpha = 1.0;
         }
 
-        // D. Commit to Screen ... (既存のコードと同じ)
+        // D. Commit to Screen
         if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
         this.animationFrameId = requestAnimationFrame(() => {
             const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
@@ -518,25 +516,6 @@ class KMoniHeatmapApp {
         }
     }
 
-    ensureEEWLayerVisibility() {
-        // PSWaveImg (EEW予測円) や EstShindoImg (推定震度) を含む画像を探す
-        const overlays = document.querySelectorAll('img[src*="PSWaveImg"], img[src*="EstShindoImg"]');
-        overlays.forEach(img => {
-            // 現在のz-indexを確認し、低ければ上げる
-            const style = window.getComputedStyle(img);
-            if (style.zIndex !== 'auto' && parseInt(style.zIndex) <= 10000) {
-                img.style.zIndex = '10001';
-                // 必要ならpositionも確認（z-index効かせるため）
-                if (style.position === 'static') {
-                    img.style.position = 'absolute'; 
-                }
-            } else if (style.zIndex === 'auto') {
-                img.style.zIndex = '10001';
-                if (style.position === 'static') img.style.position = 'absolute';
-            }
-        });
-    }
-
     extractPoints(img) {
         const w = img.naturalWidth;
         const h = img.naturalHeight;
@@ -570,6 +549,25 @@ class KMoniHeatmapApp {
         if (max < 30) return false;
         if (b > r + 30 && b > g + 30 && b > 140) return false; // Blue Sea filter
         return true;
+    }
+
+    ensureEEWLayerVisibility() {
+        // PSWaveImg (EEW予測円) や EstShindoImg (推定震度) を含む画像を探す
+        const overlays = document.querySelectorAll('img[src*="PSWaveImg"], img[src*="EstShindoImg"]');
+        overlays.forEach(img => {
+            // 現在のz-indexを確認し、低ければ上げる
+            const style = window.getComputedStyle(img);
+            if (style.zIndex !== 'auto' && parseInt(style.zIndex) <= 10000) {
+                img.style.zIndex = '10001';
+                // 必要ならpositionも確認（z-index効かせるため）
+                if (style.position === 'static') {
+                    img.style.position = 'absolute'; 
+                }
+            } else if (style.zIndex === 'auto') {
+                img.style.zIndex = '10001';
+                if (style.position === 'static') img.style.position = 'absolute';
+            }
+        });
     }
 
     scheduleNextReplayStep() {
