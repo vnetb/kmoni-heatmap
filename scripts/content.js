@@ -12,7 +12,8 @@ const CONFIG = {
         renderMode: 'absolute',
         intensityPower: 2.2,
         weightMultiplier: 0.5,
-        alphaMultiplier: 2.2
+        alphaMultiplier: 2.2,
+        binaryThreshold: 0.0
     },
     urls: {
         baseMap: 'http://www.kmoni.bosai.go.jp/data/map_img/CommonImg/base_map_w.gif',
@@ -89,11 +90,28 @@ class ResourceLoader {
             ctx.drawImage(img, 0, 0);
             const data = ctx.getImageData(0, 0, img.width, img.height).data;
             const colors = new Set();
+            
+            // 画像全体をスキャンするが、無彩色（白・黒・グレー）は徹底的に除外する
+            // これにより、文字や枠線、背景を無視してグラデーション部分だけを取り出す
             for (let i = 0; i < data.length; i += 4) {
-                colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+                const r = data[i], g = data[i + 1], b = data[i + 2];
+                
+                // 彩度判定: RGBの最大値と最小値の差が小さい場合は「色がない（グレー）」とみなす
+                const max = Math.max(r, g, b);
+                const min = Math.min(r, g, b);
+                const diff = max - min;
+
+                // 差が小さい(10未満)なら除外（白、黒、グレー）
+                if (diff < 10) continue;
+
+                colors.add(`${r},${g},${b}`);
             }
             this.colorScale = Array.from(colors);
-            console.log('K-MONI: Color scale loaded.', this.colorScale.length, 'colors');
+            if (this.colorScale.length > 0) {
+                console.log('K-MONI: Scale loaded.', this.colorScale.length, 'colors');
+                console.log('K-MONI: Top color (Intensity 1.0):', this.colorScale[0]);
+                console.log('K-MONI: Bottom color (Intensity 0.0):', this.colorScale[this.colorScale.length - 1]);
+            }
         } catch (e) { console.error('K-MONI: Color scale load failed', e); }
     }
 
@@ -180,64 +198,82 @@ class HeatmapRenderer {
 
     render(points, sourceImg, resources) {
         const { width, height } = this.canvas;
+        const mode = this.settings.renderMode;
+        let fCtx;
 
-        // A. Density Calculation (Grayscale buffer)
-        const dCtx = this.layerBuffers.density.getContext('2d', { willReadFrequently: true });
-        dCtx.clearRect(0, 0, width, height);
-
-        points.forEach(p => {
-            const rad = this.settings.radius;
-            const grad = dCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
-            // 重み付け: 震度強度が低い（青）ほど、密度への寄与を抑える
-            // 累乗(intensityPower)と係数(weightMultiplier)を詳細設定から取得
-            const weight = (Math.pow(p.intensity, this.settings.intensityPower) * this.settings.weightMultiplier) + 0.02;
-            grad.addColorStop(0, `rgba(0, 0, 0, ${weight})`);
-            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-            dCtx.fillStyle = grad;
-            dCtx.beginPath();
-            dCtx.arc(p.x, p.y, rad, 0, Math.PI * 2);
-            dCtx.fill();
-        });
-
-        // B. Coloring
-        const dImg = dCtx.getImageData(0, 0, width, height);
-        const dPixels = dImg.data;
-        const gData = resources.gradientData;
-
-        for (let i = 0; i < dPixels.length; i += 4) {
-            const alpha = dPixels[i + 3];
-            if (alpha > 0) {
-                const cIdx = Math.min(255, alpha) * 4;
-                dPixels[i] = gData[cIdx];
-                dPixels[i + 1] = gData[cIdx + 1];
-                dPixels[i + 2] = gData[cIdx + 2];
-                // アルファ強調（色の鮮やかさ）を詳細設定から取得
-                dPixels[i + 3] = alpha * this.settings.alphaMultiplier;
+        if (mode === 'binary') {
+            // --- 2値化モード: ヒートマップを生成せず、ドットを直接描画 ---
+            fCtx = this.layerBuffers.final.getContext('2d', { willReadFrequently: true });
+            fCtx.clearRect(0, 0, width, height);
+            
+            // 背景地図を描画（位置関係把握のため常に描画）
+            if (resources.baseMap) {
+                fCtx.globalAlpha = 1.0;
+                fCtx.drawImage(resources.baseMap, 0, 0, width, height);
             }
-        }
-        this.layerBuffers.coloring.getContext('2d', { willReadFrequently: true }).putImageData(dImg, 0, 0);
 
-        // C. Final Composition
-        const fCtx = this.layerBuffers.final.getContext('2d', { willReadFrequently: true });
-        fCtx.clearRect(0, 0, width, height);
-
-        if (this.settings.displayMode === 'side') {
+            points.forEach(p => {
+                fCtx.fillStyle = p.color || 'red';
+                const size = 2; 
+                fCtx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+            });
             fCtx.globalAlpha = 1.0;
-            if (resources.baseMap) fCtx.drawImage(resources.baseMap, 0, 0, width, height);
-            fCtx.drawImage(sourceImg, 0, 0);
-            fCtx.globalAlpha = this.settings.opacity;
-            fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
+
         } else {
-            // 重ね合わせモードでも元画像（観測点）を描画する
-            // これにより、元画像を透明(opacity:0)にしても点は見え、かつリプレイ時のチラつきが消える
-            fCtx.globalAlpha = 1.0;
-            fCtx.drawImage(sourceImg, 0, 0);
-            fCtx.globalAlpha = this.settings.opacity;
-            fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
-        }
-        fCtx.globalAlpha = 1.0;
+            // --- 通常モード: ヒートマップ生成 ---
+            // A. Density Calculation (Grayscale buffer)
+            const dCtx = this.layerBuffers.density.getContext('2d', { willReadFrequently: true });
+            dCtx.clearRect(0, 0, width, height);
 
-        // D. Commit to Screen
+            points.forEach(p => {
+                const rad = this.settings.radius;
+                const grad = dCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+                const weight = (Math.pow(p.intensity, this.settings.intensityPower) * this.settings.weightMultiplier) + 0.02;
+                grad.addColorStop(0, `rgba(0, 0, 0, ${weight})`);
+                grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                dCtx.fillStyle = grad;
+                dCtx.beginPath();
+                dCtx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+                dCtx.fill();
+            });
+
+            // B. Coloring
+            const dImg = dCtx.getImageData(0, 0, width, height);
+            const dPixels = dImg.data;
+            const gData = resources.gradientData;
+
+            for (let i = 0; i < dPixels.length; i += 4) {
+                const alpha = dPixels[i + 3];
+                if (alpha > 0) {
+                    const cIdx = Math.min(255, alpha) * 4;
+                    dPixels[i] = gData[cIdx];
+                    dPixels[i + 1] = gData[cIdx + 1];
+                    dPixels[i + 2] = gData[cIdx + 2];
+                    dPixels[i + 3] = alpha * this.settings.alphaMultiplier;
+                }
+            }
+            this.layerBuffers.coloring.getContext('2d', { willReadFrequently: true }).putImageData(dImg, 0, 0);
+
+            // C. Final Composition
+            fCtx = this.layerBuffers.final.getContext('2d', { willReadFrequently: true });
+            fCtx.clearRect(0, 0, width, height);
+
+            if (this.settings.displayMode === 'side') {
+                fCtx.globalAlpha = 1.0;
+                if (resources.baseMap) fCtx.drawImage(resources.baseMap, 0, 0, width, height);
+                fCtx.drawImage(sourceImg, 0, 0);
+                fCtx.globalAlpha = this.settings.opacity;
+                fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
+            } else {
+                fCtx.globalAlpha = 1.0;
+                fCtx.drawImage(sourceImg, 0, 0);
+                fCtx.globalAlpha = this.settings.opacity;
+                fCtx.drawImage(this.layerBuffers.coloring, 0, 0);
+            }
+            fCtx.globalAlpha = 1.0;
+        }
+
+        // D. Commit to Screen ... (既存のコードと同じ)
         if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
         this.animationFrameId = requestAnimationFrame(() => {
             const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
@@ -440,14 +476,30 @@ class KMoniHeatmapApp {
             const rawPoints = this.extractPoints(img);
             this.history.addFrame(rawPoints, ts);
 
-            const finalPoints = rawPoints.map(p => {
-                if (this.settings.current.renderMode === 'delta') {
-                    return { ...p, intensity: this.history.getVariation(p) };
-                }
-                return p;
-            });
+            let renderPoints = [];
+            let pixelCount = 0;
+            const mode = this.settings.current.renderMode;
 
-            this.renderer.render(finalPoints, img, this.resources);
+            if (mode === 'delta') {
+                renderPoints = rawPoints.map(p => ({ ...p, intensity: this.history.getVariation(p) }));
+            } else if (mode === 'binary') {
+                const threshold = this.settings.current.binaryThreshold || 0.0;
+                renderPoints = rawPoints.filter(p => {
+                    if (p.intensity >= threshold) {
+                        pixelCount++;
+                        return true;
+                    }
+                    return false;
+                });
+                // Send pixel count to popup
+                if (chrome.runtime?.id) {
+                    chrome.runtime.sendMessage({ type: 'PIXEL_COUNT', count: pixelCount }).catch(() => {});
+                }
+            } else {
+                renderPoints = rawPoints;
+            }
+
+            this.renderer.render(renderPoints, img, this.resources);
 
             if (this.isReplaying) {
                 this.scheduleNextReplayStep();
@@ -474,7 +526,7 @@ class KMoniHeatmapApp {
 
             if (this.isObservationPoint(r, g, b)) {
                 const intensity = this.resources.getIntensity(r, g, b);
-                points.push({ x: x + 0.5, y: y + 0.5, intensity });
+                points.push({ x: x + 0.5, y: y + 0.5, intensity, color: `rgb(${r},${g},${b})` });
             }
         }
         return points;

@@ -5,7 +5,8 @@ const DEFAULTS = {
     renderMode: 'absolute',
     intensityPower: 2.2,
     weightMultiplier: 0.5,
-    alphaMultiplier: 2.2
+    alphaMultiplier: 2.2,
+    binaryThreshold: 0.0
 };
 
 const keys = Object.keys(DEFAULTS);
@@ -13,6 +14,20 @@ const keys = Object.keys(DEFAULTS);
 function updateLabel(id, val) {
     const el = document.getElementById(id + '-val');
     if (el) el.textContent = val;
+    if (id === 'binaryThreshold') updateThresholdLine(val);
+}
+
+function updateThresholdLine(val) {
+    const line = document.getElementById('threshold-line');
+    if (line) {
+        // 0.0 -> 左端(0%), 1.0 -> 右端(100%)
+        line.style.left = (val * 100) + '%';
+    }
+}
+
+function updateBinaryControlsVisibility(mode) {
+    const el = document.getElementById('binary-controls');
+    if (el) el.style.display = (mode === 'binary') ? 'block' : 'none';
 }
 
 // 設定を初期値に戻す
@@ -114,6 +129,9 @@ function updateReplayButtonUI(isReplaying) {
 chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === 'REPLAY_STATE') {
         updateReplayButtonUI(msg.isReplaying);
+    } else if (msg.type === 'PIXEL_COUNT') {
+        const el = document.getElementById('pixel-count');
+        if (el) el.textContent = msg.count + ' px';
     }
 });
 
@@ -154,8 +172,10 @@ async function init() {
                         if (r.value === val) r.checked = true;
                         r.addEventListener('change', (e) => {
                             chrome.storage.local.set({ [k]: e.target.value });
+                            if (k === 'renderMode') updateBinaryControlsVisibility(e.target.value);
                         });
                     });
+                    if (k === 'renderMode') updateBinaryControlsVisibility(val);
                 }
             }
         });
